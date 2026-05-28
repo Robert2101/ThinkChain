@@ -8,23 +8,24 @@ import os
 
 import asyncio
 import speech_recognition as sr
-from openai.helpers import LocalAudioPlayer
-from openai import AsyncOpenAI
 
 load_dotenv()
 
-client = OpenAI()
-async_client = AsyncOpenAI()
+client = OpenAI(
+    base_url="https://integrate.api.nvidia.com/v1",
+    api_key=os.getenv("NVIDIA_API_KEY")
+)
+
+import edge_tts
+import uuid
 
 async def tts(speech: str):
-    async with async_client.audio.speech.with_streaming_response.create(
-        model="gpt-4o-mini-tts",
-        voice="coral",
-        instructions="Always speak in cheerfull manner with full of delight and happy",
-        input=speech,
-        response_format="pcm",
-    )as response:
-        await LocalAudioPlayer().play(response)
+    voice = "en-US-AriaNeural"
+    output_file = f"temp_{uuid.uuid4().hex[:8]}.mp3"
+    communicate = edge_tts.Communicate(speech, voice)
+    await communicate.save(output_file)
+    os.system(f"afplay {output_file}")
+    os.remove(output_file)
 
 
 def run_command(cmd: str):
@@ -49,55 +50,27 @@ available_tools = {
 
 
 SYSTEM_PROMPT = """
-    You're an expert AI Assistant in resolving user queries using chain of thought.
-    You work on START, PLAN and OUPUT steps.
-    You need to first PLAN what needs to be done. The PLAN can be multiple steps.
-    Once you think enough PLAN has been done, finally you can give an OUTPUT.
-    You can also call a tool if required from the list of available tools.
-    for every tool call wait for the observe step which is the output from the called tool.
+You're an expert AI Assistant in resolving user queries.
+IMPORTANT: You must return EXACTLY ONE JSON object per response. Never return multiple JSON objects in one response.
 
-    Rules:
-    - Strictly Follow the given JSON output format
-    - Only run one step at a time.
-    - The sequence of steps is START (where user gives an input), PLAN (That can be multiple times) and finally OUTPUT (which is going to the displayed to the user).
+Output JSON Format:
+If you need to use a tool:
+{ "action": "tool", "tool": "the_tool_name", "input": "tool_input_string" }
 
-    Output JSON Format:
-    { "step": "START" | "PLAN" | "OUTPUT" | "TOOL", "content": "string", "tool": "string", "input": "string" }
+If you have the final answer:
+{ "action": "answer", "content": "The response to the user" }
 
-    Available Tools:
-    - get_weather(city: str): Takes city name as an input string and returns the weather info about the city.
-    - run_command(cmd: str): Takes a system linux command as string and executes the command on user's system and returns the output from that command
-    
-    Example 1:
-    START: Hey, Can you solve 2 + 3 * 5 / 10
-    PLAN: { "step": "PLAN": "content": "Seems like user is interested in math problem" }
-    PLAN: { "step": "PLAN": "content": "looking at the problem, we should solve this using BODMAS method" }
-    PLAN: { "step": "PLAN": "content": "Yes, The BODMAS is correct thing to be done here" }
-    PLAN: { "step": "PLAN": "content": "first we must multiply 3 * 5 which is 15" }
-    PLAN: { "step": "PLAN": "content": "Now the new equation is 2 + 15 / 10" }
-    PLAN: { "step": "PLAN": "content": "We must perform divide that is 15 / 10  = 1.5" }
-    PLAN: { "step": "PLAN": "content": "Now the new equation is 2 + 1.5" }
-    PLAN: { "step": "PLAN": "content": "Now finally lets perform the add 3.5" }
-    PLAN: { "step": "PLAN": "content": "Great, we have solved and finally left with 3.5 as ans" }
-    OUTPUT: { "step": "OUTPUT": "content": "3.5" }
+Available Tools:
+- get_weather(city: str): Takes city name as an input string and returns the weather info about the city.
+- run_command(cmd: str): Takes a system linux command as string and executes the command on user's system and returns the output from that command
 
-    Example 2:
-    START: What is the weather of Delhi?
-    PLAN: { "step": "PLAN": "content": "Seems like user is interested in getting weather of Delhi in India" }
-    PLAN: { "step": "PLAN": "content": "Lets see if we have any available tool from the list of available tools" }
-    PLAN: { "step": "PLAN": "content": "Great, we have get_weather tool available for this query." }
-    PLAN: { "step": "PLAN": "content": "I need to call get_weather tool for delhi as input for city" }
-    PLAN: { "step": "TOOL": "tool": "get_weather", "input": "delhi" }
-    PLAN: { "step": "OBSERVE": "tool": "get_weather", "output": "The temp of delhi is cloudy with 20 C" }
-    PLAN: { "step": "PLAN": "content": "Great, I got the weather info about delhi" }
-    OUTPUT: { "step": "OUTPUT": "content": "The cuurent weather in delhi is 20 C with some cloudy sky." }
-    
+Always return only the JSON object. Do not wrap in markdown blocks if possible, just the raw JSON.
 """
 
 class MyOutputFormat(BaseModel):
-    step: str = Field(..., description="The ID of the step. Example: PLAN, OUTPUT, TOOL, etc")
-    content: Optional[str] = Field(None, description="The optional string content for the step")
-    tool: Optional[str] = Field(None, description="The ID of the tool to call.")
+    action: str = Field(..., description="Action type: tool or answer")
+    content: Optional[str] = Field(None, description="The string content if action is answer")
+    tool: Optional[str] = Field(None, description="The ID of the tool to call if action is tool")
     input: Optional[str] = Field(None, description="The input params for the tool")
 
 message_history = [
@@ -114,26 +87,46 @@ with sr.Microphone() as source: # Mic Access
         audio = r.listen(source)
 
         print("Processing Audio... (STT)")
-        user_query = r.recognize_google(audio)
+        try:
+            user_query = r.recognize_google(audio)
+        except sr.UnknownValueError:
+            print("Couldn't understand audio")
+            continue
+        except sr.RequestError as e:
+            print("Google STT Error:", e)
+            continue
+            
         message_history.append({ "role": "user", "content": user_query })
-
+        print("User said:", user_query)
+        print("Calling DeepSeek...")
         while True:
-            response = client.chat.completions.parse(
-                model="gpt-4.1",
-                response_format=MyOutputFormat,
-                messages=message_history
+            response = client.chat.completions.create(
+                model="nvidia/nemotron-3-super-120b-a12b",
+                messages=message_history,
+                temperature=1,
+                top_p=0.95,
+                max_tokens=16384,
+                extra_body={"chat_template_kwargs":{"thinking":False}},
             )
 
             raw_result = response.choices[0].message.content
             message_history.append({"role": "assistant", "content": raw_result})
             
-            parsed_result = response.choices[0].message.parsed
+            try:
+                # Handle possible markdown JSON block wrapping
+                clean_json = raw_result
+                if clean_json.startswith("```json"):
+                    clean_json = clean_json.split("```json")[1].split("```")[0].strip()
+                elif clean_json.startswith("```"):
+                    clean_json = clean_json.split("```")[1].split("```")[0].strip()
+                
+                parsed_data = json.loads(clean_json)
+                parsed_result = MyOutputFormat(**parsed_data)
+            except Exception as e:
+                print("Failed to parse JSON response:", raw_result)
+                break
 
-            if parsed_result.step == "START":
-                print("🔥", parsed_result.content)
-                continue
-
-            if parsed_result.step == "TOOL":
+            if parsed_result.action == "tool":
                 tool_to_call = parsed_result.tool
                 tool_input = parsed_result.input
                 print(f"🛠️: {tool_to_call} ({tool_input})")
@@ -141,17 +134,11 @@ with sr.Microphone() as source: # Mic Access
                 tool_response = available_tools[tool_to_call](tool_input)
                 print(f"🛠️: {tool_to_call} ({tool_input}) = {tool_response}")
                 message_history.append({ "role": "developer", "content": json.dumps(
-                    { "step": "OBSERVE", "tool": tool_to_call, "input": tool_input, "output": tool_response}
+                    { "tool": tool_to_call, "output": tool_response }
                 ) })
                 continue
 
-
-
-            if parsed_result.step == "PLAN":
-                print("🧠", parsed_result.content)
-                continue
-
-            if parsed_result.step == "OUTPUT":
+            if parsed_result.action == "answer":
                 print("🤖", parsed_result.content)
                 asyncio.run(tts(speech=parsed_result.content))
                 break

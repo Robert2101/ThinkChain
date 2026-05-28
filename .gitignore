@@ -1,0 +1,32 @@
+.env
+.pycache__/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+*.log
+*.pot
+*.mo
+*.swp
+.DS_Store
+.idea/
+.vscode/    
+*.egg-info/
+dist/
+build/
+*.egg
+*.tar.gz
+*.whl
+*.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# Virtual environments
+venv/
+.venv/
+
+# Audio files
+temp_*.mp3
