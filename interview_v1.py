@@ -11,44 +11,32 @@ import subprocess
 import sys
 from gtts import gTTS
 
-# Load environment variables
 load_dotenv()
 
-# Initialize NVIDIA client
 client = OpenAI(
     base_url="https://integrate.api.nvidia.com/v1",
     api_key=os.getenv("NVIDIA_API_KEY")
 )
 
-# ---------------------------------------------------------
-# 1. FREE GOOGLE TTS FUNCTION (Bypasses API Keys & Network Blocks)
-# ---------------------------------------------------------
 async def tts(speech: str):
     output_file = f"temp_{uuid.uuid4().hex[:8]}.mp3"
     
     try:
-        print("🔊 Generating Voice (Google TTS)...")
-        # Generate the audio. tld='co.uk' gives it a professional British accent. 
-        # Change to 'com' if you prefer a standard US accent.
-        tts_engine = gTTS(text=speech, lang='en', tld='co.uk')
+        print("Generating Voice (Google TTS)...")
+                        tts_engine = gTTS(text=speech, lang='en', tld='co.uk')
         tts_engine.save(output_file)
 
-        # Play it strictly blocking the terminal until finished
-        subprocess.run(["afplay", output_file], check=True)
+                subprocess.run(["afplay", output_file], check=True)
             
     except subprocess.CalledProcessError as e:
-        print(f"❌ Audio Playback Error: {e}")
+        print(f"Audio Playback Error: {e}")
     except Exception as e:
-        print(f"❌ Google TTS Error: {e}")
+        print(f"Google TTS Error: {e}")
     finally:
-        # Clean up the file
-        if os.path.exists(output_file):
+                if os.path.exists(output_file):
             os.remove(output_file)
             
 
-# ---------------------------------------------------------
-# 2. INTERVIEWER SCHEMA & PERSONA
-# ---------------------------------------------------------
 class InterviewResponse(BaseModel):
     evaluation: str = Field(..., description="Your private, harsh but fair assessment of the candidate's last answer. Note what they missed.")
     speech: str = Field(..., description="What you say out loud. Brief feedback, then ask the NEXT question.")
@@ -74,16 +62,13 @@ message_history = [
     { "role": "system", "content": SYSTEM_PROMPT },
 ]
 
-# ---------------------------------------------------------
-# 3. INTERVIEW STARTUP
-# ---------------------------------------------------------
 def start_interview():
     initial_speech = "Hello Jessy Robert. I'm your interviewer today. Thanks for taking the time. To get us started, could you briefly introduce yourself and tell me about a recent MERN or AI project you've built?"
     
     print("\n" + "="*50)
-    print("🤖 INTERVIEW INITIATED")
+    print("INTERVIEW INITIATED")
     print("="*50)
-    print(f"\n🗣️ Interviewer: {initial_speech}\n")
+    print(f"\nInterviewer: {initial_speech}\n")
     
     asyncio.run(tts(speech=initial_speech))
     
@@ -95,43 +80,35 @@ if __name__ == "__main__":
     
     r = sr.Recognizer()
     
-    # ---------------------------------------------------------
-    # 4. UPGRADED MICROPHONE SETTINGS (Fixed Timing)
-    # ---------------------------------------------------------
+
     with sr.Microphone() as source:
         print("Calibrating microphone... (Keep quiet for 2 seconds)")
         r.adjust_for_ambient_noise(source, duration=2)
         
-        # This gives you 3.5 seconds of silence before it cuts you off
-        r.pause_threshold = 3.5 
+                r.pause_threshold = 3.5 
         r.non_speaking_duration = 0.5
         r.dynamic_energy_threshold = True
 
         while True:
-            print("\n🎙️  Listening... (Take your time, it waits for 3.5s of silence)")
+            print("\nListening... (Take your time, it waits for 3.5s of silence)")
             try:
-                # Added phrase_time_limit so it doesn't get stuck listening forever
-                audio = r.listen(source, phrase_time_limit=120) 
+                                audio = r.listen(source, phrase_time_limit=120) 
             except sr.WaitTimeoutError:
                 continue
 
-            print("⏳ Processing Audio...")
+            print("Processing Audio...")
             try:
                 user_query = r.recognize_google(audio)
             except sr.UnknownValueError:
-                print("❌ Couldn't understand audio. Try speaking again.")
+                print("Couldn't understand audio. Try speaking again.")
                 continue
             except sr.RequestError as e:
-                print(f"❌ STT Error: {e}")
+                print(f"STT Error: {e}")
                 continue
                 
             message_history.append({ "role": "user", "content": user_query })
-            print(f"👤 You: {user_query}")
-            print("🧠 Interviewer is thinking...")
-            
-            # ---------------------------------------------------------
-            # 5. LLM CALL & JSON PARSING
-            # ---------------------------------------------------------
+            print(f"You: {user_query}")
+            print("Interviewer is thinking...")
             while True:
                 try:
                     response = client.chat.completions.create(
@@ -155,15 +132,14 @@ if __name__ == "__main__":
                     parsed_data = json.loads(clean_json)
                     parsed_result = InterviewResponse(**parsed_data)
                     
-                    print(f"\n📝 Internal Evaluation: {parsed_result.evaluation}")
-                    print(f"🗣️  Interviewer: {parsed_result.speech}")
+                    print(f"\nInternal Evaluation: {parsed_result.evaluation}")
+                    print(f" Interviewer: {parsed_result.speech}")
                     
-                    # Play the audio
-                    asyncio.run(tts(speech=parsed_result.speech))
+                                        asyncio.run(tts(speech=parsed_result.speech))
                     break 
                     
                 except Exception as e:
-                    print(f"❌ Failed to parse JSON or call API. Raw output: {raw_result if 'raw_result' in locals() else 'None'}")
+                    print(f"Failed to parse JSON or call API. Raw output: {raw_result if 'raw_result' in locals() else 'None'}")
                     print(f"Error details: {e}")
                     print("Retrying generation in 2 seconds...")
                     import time
